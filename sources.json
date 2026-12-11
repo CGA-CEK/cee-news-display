@@ -1,7 +1,50 @@
 [
-{"name":"U.S. Coast Guard","url":"https://www.news.uscg.mil/RSS/","directory":true},
-{"name":"U.S. Army Corps of Engineers","url":"https://www.usace.army.mil/Resources/Contact/RSS/","directory":true},
-{"name":"USACE New England","url":"https://www.nae.usace.army.mil/Contact/RSS/","directory":true},
-{"name":"USACE Research and Development","url":"https://www.erdc.usace.army.mil/Contact/RSS/","directory":true},
-{"name":"NOAA National Ocean Service","url":"https://oceanservice.noaa.gov/rss.html","directory":true}
+  {
+    "name": "NOAA",
+    "url": "https://oceanservice.noaa.gov/rss/nosnews.xml"
+  },
+  {
+    "name": "USGS",
+    "url": "https://www.usgs.gov/feed/"
+  },
+  {
+    "name": "USNI News",
+    "url": "https://news.usni.org/feed"
+  },
+  {
+    "name": "Seapower",
+    "url": "https://seapowermagazine.org/feed/"
+  },
+  {
+    "name": "Military Times",
+    "url": "https://www.militarytimes.com/feed/"
+  },
+  {
+    "name": "Navy Times",
+    "url": "https://www.navytimes.com/feed/"
+  },
+  {
+    "name": "Defense News",
+    "url": "https://www.defensenews.com/feed/"
+  },
+  {
+    "name": "gCaptain",
+    "url": "https://gcaptain.com/feed/"
+  },
+  {
+    "name": "Naval News",
+    "url": "https://www.navalnews.com/feed/"
+  },
+  {
+    "name": "Military.com",
+    "url": "https://www.military.com/feed/"
+  },
+  {
+    "name": "Breaking Defense",
+    "url": "https://breakingdefense.com/feed/"
+  },
+  {
+    "name": "Defense One",
+    "url": "https://www.defenseone.com/rss/all/"
+  }
 ]
