@@ -59,6 +59,28 @@ def image(a,e):
   except Exception as ex:print('Image unavailable:',u,ex)
  return ''
 
+def representative(a):
+ title=a['title'].lower(); category=a.get('category','')
+ rules=[(r'icebreaker|cutter|homeport|berthing','Coast Guard cutter pier'),(r'wastewater|water treatment|pfas','wastewater treatment plant'),(r'dredg','dredging vessel'),(r'erosion|shoreline|beach|sea level','coastal erosion shoreline'),(r'bridge','bridge construction'),(r'pile|foundation|geotechnical','pile driving construction'),(r'pier|waterfront|port|wharf','harbor pier construction')]
+ query=next((q for pattern,q in rules if re.search(pattern,title)),{'Environmental engineering':'water treatment plant','Coastal and water resources':'coastal engineering breakwater','Geotechnical engineering':'construction foundation','Shore infrastructure':'harbor infrastructure'}.get(category,'civil engineering construction'))
+ try:
+  params=dict(action='query',generator='search',gsrsearch=query+' filetype:bitmap',gsrnamespace=6,gsrlimit=15,prop='imageinfo',iiprop='url|extmetadata',iiurlwidth=900,format='json')
+  raw,_,_=fetch('https://commons.wikimedia.org/w/api.php?'+urlencode(params))
+  pages=json.loads(raw).get('query',{}).get('pages',{})
+  for page in sorted(pages.values(),key=lambda p:p.get('index',999)):
+   info=page.get('imageinfo',[{}])[0];meta=info.get('extmetadata',{});lic=meta.get('LicenseShortName',{}).get('value','')
+   if lic not in ('Public domain','CC0','CC0 1.0'):continue
+   if re.search(r'logo|map|diagram|flag|seal|drawing',page.get('title',''),re.I):continue
+   u=info.get('thumburl') or info.get('url','')
+   if urlsplit(u).hostname!='upload.wikimedia.org':continue
+   try:
+    data,final,_=fetch(u)
+    if len(data)>5000 and data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')):
+     return u,'Representative photo · '+clean(meta.get('Artist',{}).get('value','Wikimedia Commons'))[:100]+' · '+lic,info.get('descriptionurl','')
+   except Exception:continue
+ except Exception as ex:print('Representative photo search failed:',ex)
+ return '', '', ''
+
 SEARCHES=['"Coast Guard" (pier OR waterfront OR bulkhead) construction','"Coast Guard" (Kodiak OR Newport) (construction OR pier OR homeport)','"Coast Guard" (shore infrastructure OR military construction OR recapitalization)','"Coast Guard" (PFAS OR wastewater OR remediation OR dredging)','"Coast Guard" (Arctic Security Cutter OR Polar Security Cutter) (pier OR infrastructure)']
 APPROVED=('content.govdelivery.com','gov','mil','militarytimes.com','navytimes.com','defensenews.com','news.usni.org','seapowermagazine.org','gcaptain.com','navalnews.com','military.com','breakingdefense.com','defenseone.com','stripes.com','maritime-executive.com','marinelink.com','workboat.com','kmxt.org','tutorperini.com','skanska.com','dredgingtoday.com')
 def approved(u):
@@ -182,9 +204,13 @@ def collect():
  for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0].get('extractor_version')=='5.3',p[0]['date']),reverse=True):
   if (not a.get("project") and counts[a['source']]>=4) or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
   if not article_body(a):continue
-  img=image(a,e) if not a.get('image') else a['image']
+  img=image(a,e) if not a.get('image') or a.get('image_kind')=='representative' else a['image']
+  a.pop('image_kind',None);a.pop('image_source_url',None)
   a.pop('image',None);a.pop('image_credit',None)
-  if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image')
+  if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image',image_kind='article')
+  else:
+   fallback,credit,link=representative(a)
+   if fallback:a.update(image=fallback,image_credit=credit,image_kind='representative',image_source_url=link)
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
  print('V5.3:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
