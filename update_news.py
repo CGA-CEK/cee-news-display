@@ -73,6 +73,29 @@ def discovery():
  # Bing RSS provides direct publisher links in some results; reject unresolved redirects.
  for q in SEARCHES:
   yield {'name':'Targeted discovery','url':'https://www.bing.com/news/search?'+urlencode({'q':q,'format':'rss'}),'search':True}
+def article_body(a):
+ # Only official USCG releases, not commercial articles or third-party government-hosted material.
+ if not a['url'].startswith('https://content.govdelivery.com/accounts/USDHSCG/bulletins/'):
+  return
+ try:
+  raw,_,_=fetch(a['url'])
+  from html.parser import HTMLParser
+  class Paragraphs(HTMLParser):
+   def __init__(self):super().__init__();self.active=False;self.buf=[];self.parts=[]
+   def handle_starttag(self,tag,attrs):
+    if tag=='p':self.active=True;self.buf=[]
+   def handle_data(self,data):
+    if self.active:self.buf.append(data)
+   def handle_endtag(self,tag):
+    if tag=='p' and self.active:
+     self.active=False;v=clean(''.join(self.buf))
+     if len(v.split())>=12 and not re.search(r'unsubscribe|subscriber preferences|privacy policy|govdelivery|manage your subscriptions',v,re.I):self.parts.append(v)
+  p=Paragraphs();p.feed(raw.decode('utf8','replace'))
+  body='\n\n'.join(dict.fromkeys(p.parts))
+  if len(body.split())>=80:
+   a['body']=body;a['body_kind']='release_excerpt';print('Release text:',len(body.split()),'words')
+ except Exception as ex:print('Release text unavailable:',ex)
+
 def collect():
  now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
  for src in json.loads((ROOT/'sources.json').read_text())+list(discovery()):
@@ -110,9 +133,10 @@ def collect():
   img=image(a,e) if not a.get('image') else a['image']
   a.pop('image',None);a.pop('image_credit',None)
   if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image')
+  article_body(a)
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
- print('V4.3:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V5.0:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
- (ROOT/'news.json').write_text(json.dumps(dict(updated=now.strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
+ (ROOT/'news.json').write_text(json.dumps(dict(updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 if __name__=='__main__':collect()
