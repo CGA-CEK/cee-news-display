@@ -1,0 +1,102 @@
+name: Test engineering news sources
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install diagnostic libraries
+        run: pip install requests feedparser beautifulsoup4
+      - name: Test sources
+        run: |
+          python - <<'PY'
+          import requests, feedparser, re, html
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin, urlparse
+          from concurrent.futures import ThreadPoolExecutor
+          sources = {
+            'Coast Guard': 'https://www.news.uscg.mil/',
+            'DVIDS': 'https://www.dvidshub.net/rss',
+            'USACE': 'https://www.usace.army.mil/Media/RSS/',
+            'USACE New England': 'https://www.nae.usace.army.mil/',
+            'ERDC': 'https://www.erdc.usace.army.mil/',
+            'NOAA': 'https://oceanservice.noaa.gov/rss/nosnews.xml',
+            'EPA': 'https://www.epa.gov/newsreleases',
+            'USGS': 'https://www.usgs.gov/news',
+            'Navy': 'https://www.navy.mil/Resources/RSS-Feeds/',
+            'MARAD': 'https://www.maritime.dot.gov/newsroom',
+            'FHWA': 'https://highways.dot.gov/',
+            'NAVFAC': 'https://www.navfac.navy.mil/',
+            'NTSB': 'https://www.ntsb.gov/',
+            'USNI News': 'https://news.usni.org/feed',
+            'Seapower': 'https://seapowermagazine.org/feed/',
+            'Military Times': 'https://www.militarytimes.com/m/rss/',
+            'Navy Times': 'https://www.navytimes.com/rss-2/',
+            'Defense News': 'https://www.defensenews.com/',
+            'Maritime Executive': 'https://maritime-executive.com/',
+            'MarineLink': 'https://www.marinelink.com/',
+            'WorkBoat': 'https://www.workboat.com/',
+            'gCaptain': 'https://gcaptain.com/feed/',
+            'Naval News': 'https://www.navalnews.com/feed/',
+            'Stars and Stripes': 'https://www.stripes.com/',
+            'Military.com': 'https://www.military.com/',
+            'Dredging Today': 'https://www.dredgingtoday.com/feed/',
+            'Offshore Energy': 'https://www.offshore-energy.biz/feed/',
+            'Breaking Defense': 'https://breakingdefense.com/feed/',
+            'Defense One': 'https://www.defenseone.com/',
+          }
+          def get(url):
+              r=requests.get(url, timeout=12, headers={'User-Agent':'CEE-News-Feed-Diagnostic/1.0'})
+              r.raise_for_status()
+              return r
+          def probe(item):
+              name,url=item; lines=[name]; feeds=[]
+              try:
+                  r=get(url); lines.append(f'Endpoint HTTP {r.status_code}')
+                  parsed=feedparser.parse(r.content)
+                  if parsed.version: feeds.append(r.url)
+                  else:
+                      soup=BeautifulSoup(r.content,'html.parser')
+                      for a in soup.find_all(['a','link'],href=True):
+                          href=a['href']; typ=a.get('type',''); label=a.get_text(' ',strip=True)
+                          if 'rss+xml' in typ or 'atom+xml' in typ or re.search(r'\.xml(?:\?|$)|/feed/?$|rssfeed|rss\.aspx|/rss/',href,re.I):
+                              u=urljoin(r.url,href)
+                              if urlparse(u).scheme in ('http','https') and u not in feeds: feeds.append(u)
+                      if not feeds: feeds.append(urljoin(r.url,'/feed/'))
+              except Exception as e: lines.append(str(e))
+              lines.append(f'Candidate feeds: {len(feeds)}')
+              for u in feeds[:4]:
+                  try:
+                      f=feedparser.parse(get(u).content)
+                      if not f.version: lines.append(f'{u}: not RSS/Atom'); continue
+                      entries=f.entries; sample=entries[:5]; imgs=0; dated=0
+                      for e in sample:
+                          dated+=bool(e.get('published') or e.get('updated'))
+                          has=bool(e.get('media_content') or e.get('media_thumbnail') or any(x.get('type','').startswith('image/') for x in e.get('enclosures',[])) or re.search(r'<img\b',e.get('summary',''),re.I))
+                          if not has and e.get('link'):
+                              try:
+                                  s=BeautifulSoup(get(e.link).content,'html.parser')
+                                  has=bool(s.find('meta',property='og:image') or s.find('meta',attrs={'name':'twitter:image'}))
+                              except Exception: pass
+                          imgs+=has
+                      lines.append(f'{u}: {len(entries)} entries; dated {dated}/{len(sample)}; image hints {imgs}/{len(sample)}; parser warning={bool(f.bozo)}')
+                      if entries: lines.append('Sample: '+entries[0].get('title','(untitled)')+' | '+entries[0].get('published',entries[0].get('updated','undated')))
+                  except Exception as e: lines.append(f'{u}: {e}')
+              return '\n'.join(lines)
+          with ThreadPoolExecutor(max_workers=6) as pool:
+              reports=list(pool.map(probe,sources.items()))
+          report='\n\n'.join(reports)
+          print(report)
+          open('source-report.txt','w').write(report+'\n')
+          PY
+      - name: Save diagnostic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-diagnostic-report
+          path: source-report.txt
