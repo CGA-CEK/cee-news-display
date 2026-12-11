@@ -1,6 +1,7 @@
 [
-{"name":"Coast Guard engineering news search","url":"https://news.google.com/rss/search?q=%22Coast+Guard%22+(infrastructure+OR+pier+OR+construction+OR+pollution+OR+dredging+OR+environmental)&hl=en-US&gl=US&ceid=US:en"},
-{"name":"Army Corps engineering news search","url":"https://news.google.com/rss/search?q=site%3Ausace.army.mil+(dredging+OR+coastal+OR+port+OR+waterfront+OR+flood)&hl=en-US&gl=US&ceid=US:en"},
-{"name":"Maritime environmental news search","url":"https://news.google.com/rss/search?q=(maritime+OR+coastal+OR+port)+(oil+spill+OR+wastewater+OR+resilience+OR+erosion+OR+seawall)&hl=en-US&gl=US&ceid=US:en"},
-{"name":"Maritime infrastructure news search","url":"https://news.google.com/rss/search?q=(port+OR+waterfront+OR+maritime)+(bridge+OR+foundation+OR+construction+OR+engineering+OR+dredging)&hl=en-US&gl=US&ceid=US:en"}
+{"name":"U.S. Coast Guard","url":"https://www.news.uscg.mil/RSS/","directory":true},
+{"name":"U.S. Army Corps of Engineers","url":"https://www.usace.army.mil/Resources/Contact/RSS/","directory":true},
+{"name":"USACE New England","url":"https://www.nae.usace.army.mil/Contact/RSS/","directory":true},
+{"name":"USACE Research and Development","url":"https://www.erdc.usace.army.mil/Contact/RSS/","directory":true},
+{"name":"NOAA National Ocean Service","url":"https://oceanservice.noaa.gov/rss.html","directory":true}
 ]

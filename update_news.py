@@ -19,38 +19,90 @@ def duplicate(a,b):
  x,y=tokens(a),tokens(b); overlap=len(x&y)
  return (overlap>=3 and (overlap/max(1,len(x|y))>=.48 or overlap/max(1,min(len(x),len(y)))>=.8)) or SequenceMatcher(None,a.lower(),b.lower()).ratio()>=.76
 
-def image_for(query):
- # Commons search returns illustrative images, not article photographs. Only accept explicit reusable licenses.
- params={'action':'query','generator':'search','gsrsearch':query+' filetype:bitmap','gsrnamespace':6,'gsrlimit':12,'prop':'imageinfo','iiprop':'url|extmetadata','iiurlwidth':1000,'format':'json'}
+from html.parser import HTMLParser
+from urllib.parse import urljoin,urlsplit
+
+def federal(url):
+ h=urlsplit(url).hostname or ''
+ return urlsplit(url).scheme=='https' and (h.endswith('.gov') or h.endswith('.mil'))
+
+class Page(HTMLParser):
+ def __init__(self):super().__init__(convert_charrefs=True);self.links=[];self.meta={};self.anchor=None
+ def handle_starttag(self,tag,attrs):
+  a=dict(attrs)
+  if tag=='meta':self.meta[a.get('property') or a.get('name') or '']=a.get('content','')
+  if tag=='a':self.anchor=[a.get('href',''),'']
+  if tag=='link' and 'rss' in a.get('type',''):self.links.append((a.get('href',''),'RSS'))
+ def handle_data(self,data):
+  if self.anchor:self.anchor[1]+=data
+ def handle_endtag(self,tag):
+  if tag=='a' and self.anchor:self.links.append(tuple(self.anchor));self.anchor=None
+
+def page(url):
+ p=Page();p.feed(fetch(url).decode('utf-8','replace'));return p
+
+def feeds(src):
+ if not src.get('directory'):return [src['url']]
+ p=page(src['url']);out=[]
+ for href,label in p.links:
+  u=urljoin(src['url'],href)
+  if not federal(u):continue
+  if not re.search(r'rss|feed|xml',href,re.I):continue
+  if not re.search(r'all entries|news|coastal|construction|dredging|environment|civil works|water resources|infrastructure|rss',label,re.I):continue
+  if u!=src['url'] and u not in out:out.append(u)
+ return out[:12]
+
+def article_image(url,entry):
+ # Use only media explicitly associated with this article, never a category search.
  try:
-  data=json.loads(fetch('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode(params)))
-  for p in data.get('query',{}).get('pages',{}).values():
-   i=p.get('imageinfo',[{}])[0]; m=i.get('extmetadata',{}); val=lambda k:clean(m.get(k,{}).get('value','')); lic=val('LicenseShortName'); url=i.get('thumburl','')
-   if not url.startswith('https://upload.wikimedia.org/') or not re.match(r'^(?:Public domain|CC0|CC BY(?:-SA)? [234]\.0)$',lic,re.I):continue
-   return {'image':url,'image_credit':(val('Artist') or 'Wikimedia Commons')[:150]+' · '+lic,'image_page':i.get('descriptionurl','')}
- except Exception as e: print('Image lookup:',e)
- return {}
+  p=page(url);m=p.meta
+  if re.search(r'copyright|all rights reserved',m.get('og:image:alt',''),re.I):return ''
+  candidates=[]
+  for e in entry.iter():
+   if e.tag.endswith('}thumbnail') or (e.tag.endswith('}content') and (e.get('medium')=='image' or e.get('type','').startswith('image/'))) or (e.tag=='enclosure' and e.get('type','').startswith('image/')):candidates.append(e.get('url',''))
+  candidates += [m.get('og:image',''),m.get('twitter:image','')]
+  for raw in candidates:
+   if not raw:continue
+   u=urljoin(url,raw)
+   if not federal(u) or re.search(r'logo|seal|banner|default|placeholder|social.share|\.svg',u,re.I):continue
+   req=urllib.request.Request(u,headers={'User-Agent':'CEE-News-Display/3.0'})
+   with urllib.request.urlopen(req,timeout=12) as r:
+    if federal(r.geturl()) and r.headers.get_content_type() in ('image/jpeg','image/png','image/webp'):return r.geturl()
+ except Exception as e:print('Article image unavailable:',e)
+ return ''
+
 def collect():
- now=datetime.now(timezone.utc); candidates=[]; successes=0
- for feed in json.loads((ROOT/'sources.json').read_text()):
-  try:
-   entries=ET.fromstring(fetch(feed['url'])).findall('./channel/item'); successes+=1
-   for e in entries:
-    source=clean(e.findtext('source')) or feed['name']; title=clean(e.findtext('title')); title=title.removesuffix(' - '+source); url=e.findtext('link') or ''
-    try: date=parsedate_to_datetime(e.findtext('pubDate')).astimezone(timezone.utc)
-    except Exception:continue
-    rule=classify(title)
-    if not rule or not url.startswith('https://') or not now-timedelta(days=60)<=date<=now+timedelta(days=1):continue
-    candidates.append(dict(title=title,source=source,url=url,date=date.strftime('%Y-%m-%d'),category=rule[0],mission=rule[2],summary='',query=rule[3],score=3 if re.search(r'coast guard|uscg',title,re.I) else 1))
-  except Exception as e:print(feed['name'],e)
- if not successes:raise RuntimeError('All feeds failed; previous data retained')
- items=[]; cache={}
- for a in sorted(candidates,key=lambda a:(a['score'],a['date']),reverse=True):
+ now=datetime.now(timezone.utc); candidates=[]; successes=0; used_feeds=set()
+ for src in json.loads((ROOT/'sources.json').read_text()):
+  try: urls=feeds(src)
+  except Exception as e:print(src['name'],e);continue
+  print(src['name'],len(urls),'feeds discovered')
+  for u in urls:
+   if u in used_feeds:continue
+   used_feeds.add(u)
+   try:
+    entries=ET.fromstring(fetch(u)).findall('./channel/item');successes+=1
+    for e in entries:
+     title=clean(e.findtext('title'));url=(e.findtext('link') or '').strip();summary=clean(e.findtext('description'))
+     try:date=parsedate_to_datetime(e.findtext('pubDate')).astimezone(timezone.utc)
+     except Exception:continue
+     rule=classify(title)
+     if not rule or not federal(url) or not now-timedelta(days=90)<=date<=now+timedelta(days=1):continue
+     candidates.append((dict(title=title,source=src['name'],url=url,date=date.strftime('%Y-%m-%d'),category=rule[0],mission=rule[2],summary=summary[:280],score=3 if 'Coast Guard' in src['name'] else 1),e))
+   except Exception as e:print(u,e)
+ items=[];images=set()
+ for a,e in sorted(candidates,key=lambda pair:(pair[0]['score'],pair[0]['date']),reverse=True):
   if any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
-  q=a.pop('query')
-  if q not in cache:cache[q]=image_for(q)
-  a.update(cache[q]);items.append(a)
+  img=article_image(a['url'],e)
+  if img and img not in images:
+   images.add(img);a.update(image=img,image_credit=a['source']+' · Article-associated image',image_page=a['url'])
+  items.append(a)
   if len(items)>=12:break
- (ROOT/'news.json').write_text(json.dumps(dict(updated=now.strftime('%Y-%m-%d %H:%M UTC'),items=items,warning='' if successes==len(json.loads((ROOT/'sources.json').read_text())) else 'Some feeds unavailable'),ensure_ascii=False,indent=2)+'\n')
- print('Selected',len(items),'articles')
+ # Never retain third-party articles from older versions, even if feeds fail.
+ if not successes:
+  try:old=json.loads((ROOT/'news.json').read_text()).get('items',[])
+  except Exception:old=[]
+  items=[a for a in old if federal(a.get('url','')) and a.get('image_credit','').endswith('Article-associated image') and a.get('date','')>= (now-timedelta(days=90)).strftime('%Y-%m-%d')]
+ (ROOT/'news.json').write_text(json.dumps(dict(updated=now.strftime('%Y-%m-%d %H:%M UTC'),items=items,warning='' if successes else 'Federal feeds unavailable; retrying'),ensure_ascii=False,indent=2)+'\n')
+ print('Selected',len(items),'articles from',successes,'feeds')
 if __name__=='__main__':collect()
