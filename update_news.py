@@ -27,22 +27,23 @@ class Meta(HTMLParser):
   a=dict(attrs)
   if tag=='meta':self.data[a.get('property') or a.get('name')]=a.get('content','')
 def image(a,e):
- # Conservative: only official federal article images; commercial images require separate permission.
- if not federal(a['url']):return ''
- candidates=[m.get('url','') for m in e.get('media_content',[])+e.get('media_thumbnail',[]) if m.get('medium','image')=='image']
+ # Link to publisher-provided images; do not copy or redistribute image files.
+ candidates=[m.get('url','') for m in e.get('media_content',[])+e.get('media_thumbnail',[]) if m.get('medium','image')=='image' and not str(m.get('type','')).startswith('video/')]
+ candidates += [m.get('href','') for m in e.get('enclosures',[]) if str(m.get('type','')).startswith('image/')]
  try:
   raw,u,_=fetch(a['url']);p=Meta();p.feed(raw.decode('utf8','replace'))
-  if federal(u) and not re.search(r'copyright|all rights reserved|courtesy',p.data.get('og:image:alt',''),re.I):candidates.append(p.data.get('og:image',''))
- except Exception:pass
+  candidates += [p.data.get('og:image',''),p.data.get('twitter:image','')]
+ except Exception as ex:print('Article metadata unavailable:',a['source'],ex)
  for v in candidates:
   if not v:continue
   u=urljoin(a['url'],v)
-  if not federal(u) or re.search(r'logo|banner|seal|placeholder|default|\.svg',u,re.I):continue
+  if urlsplit(u).scheme!='https' or re.search(r'logo|banner|seal|placeholder|default|\.svg',u,re.I):continue
   try:
    _,final,typ=fetch(u)
-   if federal(final) and typ in ('image/jpeg','image/png','image/webp'):return final
-  except Exception:pass
+   if urlsplit(final).scheme=='https' and typ in ('image/jpeg','image/png','image/webp'):return final
+  except Exception as ex:print('Image unavailable:',a['source'],ex)
  return ''
+
 def collect():
  now=datetime.now(timezone.utc); pool=[]; ok=0
  for src in json.loads((ROOT/'sources.json').read_text()):
@@ -58,17 +59,17 @@ def collect():
     date=datetime.fromtimestamp(calendar.timegm(d),timezone.utc);r=classify(t,s)
     if not r or not now-timedelta(days=90)<=date<=now+timedelta(days=1):continue
     n+=1;score=10 if re.search(r'coast guard|uscg',t+' '+s,re.I) else 3 if federal(u) else 1
-    pool.append((dict(title=t,summary=s[:280],url=u,source=src['name'],date=date.strftime('%Y-%m-%d'),category=r[0],mission=r[2],score=score),e))
+    pool.append((dict(title=t,summary=(s if len(s)<=420 else s[:417].rsplit(" ",1)[0]+"…"),url=u,source=src['name'],date=date.strftime('%Y-%m-%d'),category=r[0],score=score),e))
    print(src['name'],len(f.entries),'entries;',n,'qualified; parser warning:',bool(f.bozo))
   except Exception as ex:print(src['name'],'FAILED:',ex)
  items=[];counts=Counter();images=set()
  for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0]['date']),reverse=True):
   if counts[a['source']]>=4 or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
   img=image(a,e)
-  if img and img not in images:images.add(img);a.update(image=img,image_credit=a['source']+' · Article-associated image')
-  items.append(a);counts[a['source']]+=1
+  if img and img not in images:images.add(img);a.update(image=img,image_credit=a['source']+' · Publisher image')
+  print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
- print('V4:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V4.1:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
  (ROOT/'news.json').write_text(json.dumps(dict(updated=now.strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 if __name__=='__main__':collect()
