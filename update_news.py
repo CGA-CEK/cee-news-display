@@ -74,27 +74,38 @@ def discovery():
  for q in SEARCHES:
   yield {'name':'Targeted discovery','url':'https://www.bing.com/news/search?'+urlencode({'q':q,'format':'rss'}),'search':True}
 def article_body(a):
- # Only official USCG releases, not commercial articles or third-party government-hosted material.
- if not a['url'].startswith('https://content.govdelivery.com/accounts/USDHSCG/bulletins/'):
-  return
+ # Restrict automatic republication to official agency releases, not merely .gov hosting.
+ from bs4 import BeautifulSoup
+ u=a['url'];host=urlsplit(u).hostname or ''
+ selectors=[]
+ if u.startswith('https://content.govdelivery.com/accounts/USDHSCG/bulletins/'):
+  selectors=['.bulletin-content','#bulletin-content','.govdelivery_content','td.gd_publisher_content','[class*="bulletin-body"]']
+ elif host=='www.reed.senate.gov' and '/news/releases/' in u:
+  selectors=['.press-release-content','.news-content','.article-content','[itemprop="articleBody"]']
+ elif host.endswith('.uscg.mil') and '/Press-Releases/' in u:
+  selectors=['.article-body','.article-content','[itemprop="articleBody"]']
+ elif host=='www.usgs.gov':
+  selectors=['.field--name-body','[itemprop="articleBody"]']
+ elif host=='oceanservice.noaa.gov':
+  selectors=['[itemprop="articleBody"]','main article','article']
+ else:return False
  try:
-  raw,_,_=fetch(a['url'])
-  from html.parser import HTMLParser
-  class Paragraphs(HTMLParser):
-   def __init__(self):super().__init__();self.active=False;self.buf=[];self.parts=[]
-   def handle_starttag(self,tag,attrs):
-    if tag=='p':self.active=True;self.buf=[]
-   def handle_data(self,data):
-    if self.active:self.buf.append(data)
-   def handle_endtag(self,tag):
-    if tag=='p' and self.active:
-     self.active=False;v=clean(''.join(self.buf))
-     if len(v.split())>=12 and not re.search(r'unsubscribe|subscriber preferences|privacy policy|govdelivery|manage your subscriptions',v,re.I):self.parts.append(v)
-  p=Paragraphs();p.feed(raw.decode('utf8','replace'))
-  body='\n\n'.join(dict.fromkeys(p.parts))
-  if len(body.split())>=80:
-   a['body']=body;a['body_kind']='release_excerpt';print('Release text:',len(body.split()),'words')
- except Exception as ex:print('Release text unavailable:',ex)
+  raw,final,_=fetch(u)
+  if urlsplit(final).hostname!=host:return False
+  soup=BeautifulSoup(raw,'html.parser')
+  node=next((soup.select_one(x) for x in selectors if soup.select_one(x)),None)
+  if node is None:print('Full text rejected: no recognized article container',u);return False
+  for x in node.select('script,style,nav,footer,aside,form,.social-share,.related-content,.share-buttons'):x.decompose()
+  body=node.get_text('\n',strip=True)
+  if len(body.split())<35 or re.search(r'copyright|all rights reserved|reprinted with permission|associated press|reuters|subscribe to continue|read more at',body,re.I):
+   print('Full text rejected: short or rights/completeness warning',u);return False
+  if re.search(r'unsubscribe|manage your subscriptions|subscriber preferences',body,re.I):
+   print('Full text rejected: ambiguous bulletin boundary',u);return False
+  title=soup.select_one('meta[property="og:title"]')
+  if title and title.get('content'):a['title']=title['content'].strip()
+  a['body']=body;a['body_kind']='full_release';a['body_source']=final
+  print('Article container extracted:',len(body.split()),'words',u);return True
+ except Exception as ex:print('Full text unavailable:',u,ex);return False
 
 def collect():
  now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
@@ -130,13 +141,13 @@ def collect():
  items=[];counts=Counter();images=set()
  for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0]['date']),reverse=True):
   if (not a.get("project") and counts[a['source']]>=4) or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
+  if not article_body(a):continue
   img=image(a,e) if not a.get('image') else a['image']
   a.pop('image',None);a.pop('image_credit',None)
   if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image')
-  article_body(a)
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
- print('V5.0:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V5.2:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
  (ROOT/'news.json').write_text(json.dumps(dict(updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 if __name__=='__main__':collect()
