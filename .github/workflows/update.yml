@@ -27,31 +27,26 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Install news parser
-        run: python -m pip install feedparser==6.0.11
+        run: python -m pip install feedparser==6.0.11 beautifulsoup4==4.13.4
 
       - name: Collect news
         run: python update_news.py
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v5
 
       - name: Prepare public files
         run: |
           mkdir -p public
           cp index.html style.css display.js news.json public/
-          ls -lh public/
 
-      - name: Upload website
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages
           path: public
@@ -62,27 +57,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in $(seq 1 12); do
-            echo "Checking artifact availability: attempt $attempt of 12"
-
-            if count=$(gh api \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
-              --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length'); then
-
-              if [ "$count" -gt 0 ]; then
-                echo "GitHub Pages artifact confirmed."
-                exit 0
-              fi
-            fi
-
-            echo "Waiting 10 seconds..."
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length') || count=0
+            if [ "$count" -gt 0 ]; then exit 0; fi
             sleep 10
           done
-
-          echo "Artifact not visible after repeated checks."
           exit 1
 
-      - name: Deploy website
-        uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v4
         id: deploy
         with:
           artifact_name: github-pages
