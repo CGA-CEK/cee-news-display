@@ -1,7 +1,7 @@
 import json,re,html,calendar,urllib.request
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
-from urllib.parse import urlsplit,urljoin,urlencode
+from urllib.parse import urlsplit,urljoin,urlencode,parse_qs
 from difflib import SequenceMatcher
 from collections import Counter
 from html.parser import HTMLParser
@@ -22,11 +22,13 @@ def duplicate(a,b):
  return SequenceMatcher(None,a.lower(),b.lower()).ratio()>=.74 or (n>=3 and (n/max(1,len(x|y))>=.45 or n/max(1,min(len(x),len(y)))>=.8))
 def federal(u):return urlsplit(u).scheme=='https' and (urlsplit(u).hostname or '').endswith(('.gov','.mil'))
 class Meta(HTMLParser):
- def __init__(self):super().__init__();self.data={};self.images=[]
+ def __init__(self):super().__init__();self.data={};self.images=[];self.project_images=[]
  def handle_starttag(self,tag,attrs):
   a=dict(attrs)
   if tag=='meta':self.data[a.get('property') or a.get('name')]=a.get('content','')
-  if tag=='img':self.images.append(a.get('data-src') or a.get('src') or '')
+  if tag=='img':
+   v=a.get('data-src') or a.get('src') or '';self.images.append(v)
+   if re.search(r'construction|pier|waterfront|aerial view|rendering',a.get('alt',''),re.I):self.project_images.append(v)
 def image(a,e):
  # Publisher images remain remote; only explicitly cleared images may be copied.
  candidates=[]
@@ -38,10 +40,13 @@ def image(a,e):
  try:
   raw,u,_=fetch(a['url']);p=Meta();p.feed(raw.decode('utf8','replace'))
   candidates.extend([p.data.get(k,'') for k in ('og:image','og:image:secure_url','twitter:image','twitter:image:src')])
+  if a.get('project') and a.get('photo_credit'): candidates=p.project_images
  except Exception as ex:print('Article metadata unavailable:',a['source'],ex)
  print('Image candidates:',a['source'],len([v for v in candidates if v]))
  for v in dict.fromkeys(candidates):
   if not v:continue
+  if not a.get('photo_credit') and not federal(urljoin(a['url'],v)):
+   print('Image skipped: reuse permission not established');continue
   u=urljoin(a['url'],v)
   if urlsplit(u).scheme!='https' or re.search(r'logo|banner|seal|placeholder|default|\.svg|tracking|pixel',u,re.I):
    print('Image rejected: URL or placeholder',u);continue
@@ -55,15 +60,21 @@ def image(a,e):
  return ''
 
 SEARCHES=['"Coast Guard" (pier OR waterfront OR bulkhead) construction','"Coast Guard" (Kodiak OR Newport) (construction OR pier OR homeport)','"Coast Guard" (shore infrastructure OR military construction OR recapitalization)','"Coast Guard" (PFAS OR wastewater OR remediation OR dredging)','"Coast Guard" (Arctic Security Cutter OR Polar Security Cutter) (pier OR infrastructure)']
-APPROVED=('gov','mil','militarytimes.com','navytimes.com','defensenews.com','news.usni.org','seapowermagazine.org','gcaptain.com','navalnews.com','military.com','breakingdefense.com','defenseone.com','stripes.com','maritime-executive.com','marinelink.com','workboat.com','kmxt.org','tutorperini.com','skanska.com','dredgingtoday.com')
+APPROVED=('content.govdelivery.com','gov','mil','militarytimes.com','navytimes.com','defensenews.com','news.usni.org','seapowermagazine.org','gcaptain.com','navalnews.com','military.com','breakingdefense.com','defenseone.com','stripes.com','maritime-executive.com','marinelink.com','workboat.com','kmxt.org','tutorperini.com','skanska.com','dredgingtoday.com')
 def approved(u):
  h=(urlsplit(u).hostname or '').lower();return any(h==x or h.endswith('.'+x) for x in APPROVED)
+def resolve_search(u):
+ for key in ('url','u','r'):
+  v=parse_qs(urlsplit(u).query).get(key,[''])[0]
+  if approved(v) and urlsplit(v).scheme=='https':return v
+ return u
+
 def discovery():
  # Bing RSS provides direct publisher links in some results; reject unresolved redirects.
  for q in SEARCHES:
   yield {'name':'Targeted discovery','url':'https://www.bing.com/news/search?'+urlencode({'q':q,'format':'rss'}),'search':True}
 def collect():
- now=datetime.now(timezone.utc); pool=[]; ok=0
+ now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
  for src in json.loads((ROOT/'sources.json').read_text())+list(discovery()):
   try:
    raw,_,_=fetch(src['url']);f=feedparser.parse(raw)
@@ -74,6 +85,7 @@ def collect():
     if not d or not t or urlsplit(u).scheme!='https':continue
     host=urlsplit(u).hostname or '';base=(urlsplit(src['url']).hostname or '').removeprefix('www.')
     if src.get('search'):
+     u=resolve_search(u)
      if not approved(u):continue
     elif not (host==base or host.endswith('.'+base)):continue
     date=datetime.fromtimestamp(calendar.timegm(d),timezone.utc);r=classify(t,s)
@@ -94,13 +106,13 @@ def collect():
  except Exception as ex:print('Previous collection unavailable:',ex)
  items=[];counts=Counter();images=set()
  for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0]['date']),reverse=True):
-  if counts[a['source']]>=4 or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
+  if (not a.get("project") and counts[a['source']]>=4) or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
   img=image(a,e) if not a.get('image') else a['image']
   a.pop('image',None);a.pop('image_credit',None)
-  if img and img not in images:images.add(img);a.update(image=img,image_credit=a['source']+' · Publisher image')
+  if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image')
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
- print('V4.2:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V4.3:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
  (ROOT/'news.json').write_text(json.dumps(dict(updated=now.strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 if __name__=='__main__':collect()

@@ -1,0 +1,53 @@
+[
+  {
+    "title": "Newport: $271 million Coast Guard homeport pier",
+    "summary": "Two Arctic Security Cutters will join the Newport fleet. The new pier is intended to accommodate four major cutters, with construction underway at Naval Station Newport.",
+    "url": "https://www.reed.senate.gov/news/releases/reed-joins-commandant-to-announce-two-new-us-coast-guard-icebreakers-coming-to-ri",
+    "source": "U.S. Senate",
+    "date": "2026-12-07",
+    "category": "Coast Guard shore infrastructure",
+    "score": 100,
+    "project": true
+  },
+  {
+    "title": "Kodiak: $315 million fuel pier and cutter mooring",
+    "summary": "The Coast Guard awarded Tutor Perini a design-build contract for a new fuel pier and major cutter berthing to support Alaska and Arctic operations.",
+    "url": "https://content.govdelivery.com/accounts/USDHSCG/bulletins/42c31fe",
+    "source": "U.S. Coast Guard",
+    "date": "2026-09-23",
+    "category": "Coast Guard shore infrastructure",
+    "score": 100,
+    "project": true
+  },
+  {
+    "title": "Seattle: $173.7 million Coast Guard base modernization",
+    "summary": "Phase 1B includes a new pier at Slip 36B, structural improvements and utility and electrical upgrades for future polar security cutters.",
+    "url": "https://www.news.uscg.mil/Press-Releases/Article/4600938/coast-guard-awards-1737-million-contract-to-advance-base-seattle-modernization/",
+    "source": "U.S. Coast Guard",
+    "date": "2026-09-14",
+    "category": "Coast Guard shore infrastructure",
+    "score": 100,
+    "project": true
+  },
+  {
+    "title": "Charleston: $230 million Coast Guard facilities contract",
+    "summary": "New operational support facilities form part of a multiyear expansion that includes an engineering complex, parking, pier improvements and medical facilities.",
+    "url": "https://content.govdelivery.com/accounts/USDHSCG/bulletins/41feda0",
+    "source": "U.S. Coast Guard",
+    "date": "2026-07-10",
+    "category": "Coast Guard shore infrastructure",
+    "score": 100,
+    "project": true,
+    "photo_credit": "U.S. Coast Guard photo"
+  },
+  {
+    "title": "Cape May: $400 million Coast Guard training center expansion",
+    "summary": "A design-build contract valued at up to $400 million will modernize training facilities and base infrastructure at the service\u2019s enlisted accession center.",
+    "url": "https://content.govdelivery.com/accounts/USDHSCG/bulletins/4163e70",
+    "source": "U.S. Coast Guard",
+    "date": "2026-05-07",
+    "category": "Coast Guard shore infrastructure",
+    "score": 100,
+    "project": true
+  }
+]
