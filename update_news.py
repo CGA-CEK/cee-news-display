@@ -100,7 +100,7 @@ def authorized(u):
  return (u.startswith('https://content.govdelivery.com/accounts/USDHSCG/bulletins/') or
          (host=='www.reed.senate.gov' and '/news/releases/' in u) or
          (host.endswith('.uscg.mil') and '/press-releases/' in u.lower()) or
-         host in ('www.usgs.gov','oceanservice.noaa.gov'))
+         host in ('www.usgs.gov','oceanservice.noaa.gov') or (host=='www.mycg.uscg.mil' and '/News/Article/' in u))
 
 def extract_body(raw, u, summary=''):
  from bs4 import BeautifulSoup
@@ -169,6 +169,7 @@ def article_body(a):
 
 def collect():
  print('CEE News Collector V5.3'); now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
+ pool.append((dict(title="Introducing the Civil Engineering Qualification Insignia",url=INSIGNIA,source="MyCG · LCDR Cory Fagan",date="2025-04-09",category="CE Qualification Insignia",score=100,project=True),{}))
  for src in json.loads((ROOT/'sources.json').read_text())+list(discovery()):
   try:
    raw,_,_=fetch(src['url']);f=feedparser.parse(raw)
@@ -213,7 +214,80 @@ def collect():
    if fallback:a.update(image=fallback,image_credit=credit,image_kind='representative',image_source_url=link)
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
- print('V5.3:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ items=blend(items,faculty_items(old if 'old' in locals() else {}))
+ print('V6.0:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
- (ROOT/'news.json').write_text(json.dumps(dict(version='5.3',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
+ (ROOT/'news.json').write_text(json.dumps(dict(version='6.0',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
+
+INSIGNIA='https://www.mycg.uscg.mil/News/Article/4150229/introducing-the-civil-engineering-qualification-insignia/'
+ROSTER=['Brian Maggi','Hudson Jackson','Kassim Tarhini','Sharon Zelmanowitz','Dounia Elkhatib','Angel Fay','Kiera Hollenbeck','Kelli Knight','Bryon Kravchuck']
+DIRECTORY='https://uscga.edu/academics/majors/civil-engineering/ce-faculty/'
+
+def faculty_roster():
+ # Refresh known names against official directory; retain baseline if layout changes.
+ try:
+  from bs4 import BeautifulSoup
+  raw,_,_=fetch(DIRECTORY); soup=BeautifulSoup(raw,'html.parser')
+  names=[]
+  for node in soup.select('main h2,main h3,main h4,main li,main p'):
+   t=node.get_text(' ',strip=True)
+   m=re.match(r'^(?:(?:Dr|CAPT|LT)\.?\s+)?([A-Z][a-z]+(?: [A-Z][a-z]+){1,2})(?:,|$)',t)
+   if m and (',' in t or m.group(1) in ROSTER) and not re.search(r'Coast Guard|Civil Engineering|United States',m.group(1)):names.append(m.group(1))
+  known=[n for n in ROSTER if n in soup.get_text(' ',strip=True)]
+  if len(known)>=5:return list(dict.fromkeys(known+names))[:20]
+ except Exception as ex:print('Faculty directory unavailable:',ex)
+ return ROSTER
+
+def norm(s):return re.sub(r'[^a-z]','',s.lower())
+def matches(name,author):
+ parts=name.split(); a=author.get('author',{}).get('display_name','').split()
+ return len(a)>=2 and norm(parts[0])==norm(a[0]) and norm(parts[-1])==norm(a[-1])
+
+def faculty_items(old):
+ roster=faculty_roster(); results={}
+ for a in old.get('items',[]):
+  if a.get('body_kind')=='faculty_spotlight' and any(n in a.get('faculty_names',[]) for n in roster):results[a['url']]=a
+ # Query by author and require an Academy affiliation on that author, not a coauthor.
+ for name in roster:
+  try:
+   works=[]
+   # Author search is more reliable than searching work text.
+   raw,_,_=fetch('https://api.openalex.org/authors?'+urlencode({'search':name,'per_page':5}))
+   for au in json.loads(raw).get('results',[]):
+    if not matches(name,{'author':au}):continue
+    if not any('coast guard academy' in i.get('institution',{}).get('display_name','').lower() for i in au.get('affiliations',[])) and not any('coast guard academy' in i.get('display_name','').lower() for i in au.get('last_known_institutions',[])):continue
+    raw,_,_=fetch('https://api.openalex.org/works?'+urlencode({'filter':'author.id:'+au['id'].rsplit('/',1)[-1],'per_page':15,'sort':'publication_date:desc'}));works+=json.loads(raw).get('results',[])
+   for w in works:
+    authors=w.get('authorships',[])
+    verified=[n for n in roster if any(matches(n,a) and any('coast guard academy' in i.get('display_name','').lower() for i in a.get('institutions',[])) for a in authors)]
+    if name not in verified:continue
+    title=w.get('display_name');u=w.get('doi') or w.get('id');date=w.get('publication_date')
+    if not title or not u or not date or w.get('is_retracted') or w.get('type') not in ('article','preprint','dissertation','book-chapter','report','proceedings-article'):continue
+    if u in results:continue
+    names=', '.join(a.get('author',{}).get('display_name','') for a in authors)
+    venue=((w.get('primary_location') or {}).get('source') or {}).get('display_name','Published research')
+    body=f'Faculty research spotlight. USCGA authors: {", ".join(verified)}.\n\nAuthors: {names}.\n\nPublication: {venue} ({date}).\n\nOriginal publication: {u}'
+    a=dict(title=title,url=u,date=date,source='USCGA Faculty Research · '+', '.join(verified),category='Faculty Research Spotlight',body=body,body_kind='faculty_spotlight',faculty_names=verified,word_count=len(body.split()))
+    results[u]=a
+  except Exception as ex:print('Faculty discovery failed:',name,ex)
+ # Rotate by UTC day among up to 40 newest verified records.
+ ranked=sorted(results.values(),key=lambda a:a['date'],reverse=True)[:40]
+ if ranked:
+  offset=(datetime.now(timezone.utc).date().toordinal()*5)%len(ranked); ranked=ranked[offset:]+ranked[:offset]
+ for a in ranked[:8]:
+  if not a.get('image'):
+   img,credit,link=representative(a)
+   if img:a.update(image=img,image_credit=credit,image_kind='representative',image_source_url=link)
+ return ranked[:8]
+
+def blend(news,faculty):
+ out=[];f=iter(faculty)
+ for i,a in enumerate(news):
+  out.append(a)
+  if i%2==1:
+   b=next(f,None)
+   if b:out.append(b)
+ if not news:out.extend(f)
+ return out
+
 if __name__=='__main__':collect()
