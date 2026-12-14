@@ -95,6 +95,39 @@ def discovery():
  # Bing RSS provides direct publisher links in some results; reject unresolved redirects.
  for q in SEARCHES:
   yield {'name':'Targeted discovery','url':'https://www.bing.com/news/search?'+urlencode({'q':q,'format':'rss'}),'search':True}
+MYCG_TOPICS=r'civil engineering|shore infrastructure|shore facilit|waterfront|pier construction|environmental engineering|facility engineering|facilities engineering|military construction|public works|wastewater|coastal resilience|geotechnical|recapitalization'
+def mycg_items(now):
+ from bs4 import BeautifulSoup
+ from email.utils import parsedate_to_datetime
+ seen=set(); out=[]
+ for path in ['Default.aspx','Civilian/','News/Category/16905/','News/Category/16905/?Page=2','News/Search/civil%20engineering/','News/Search/shore%20infrastructure/']:
+  try:
+   raw,final,_=fetch('https://www.mycg.uscg.mil/'+path)
+   soup=BeautifulSoup(raw,'html.parser')
+   for link in soup.select('a[href]'):
+    u=urljoin(final,link['href']).split('?')[0].split('#')[0]; t=link.get_text(' ',strip=True)
+    if not authorized(u) or 'mycg.uscg.mil' not in u or u in seen or not re.search(MYCG_TOPICS,t+' '+u.replace('-',' '),re.I):continue
+    seen.add(u)
+    try:
+     data,end,_=fetch(u); doc=BeautifulSoup(data,'html.parser')
+     if not authorized(end):continue
+     title=doc.select_one('meta[property="og:title"]'); t=title.get('content',t) if title else t
+     date=None
+     for node in doc.select('meta[property="article:published_time"],meta[name="date"],time[datetime]'):
+      try:date=datetime.fromisoformat((node.get('content') or node.get('datetime')).replace('Z','+00:00')).date();break
+      except (ValueError,AttributeError):pass
+     if not date:
+      m=re.search(r'\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? \d{1,2}, \d{4}',doc.get_text(' ',strip=True),re.I)
+      if m:
+       v=m.group().replace('.','').replace('Sept ','Sep '); date=datetime.strptime(v[:3]+v[v.index(' '):],'%b %d, %Y').date()
+     if not date or not (now.date()-timedelta(days=365)<=date<=now.date()):continue
+     a=dict(title=t,url=u,source='MyCG',date=date.isoformat(),category='Coast Guard Civil Engineering',score=25)
+     if article_body(a):out.append((a,{}))
+    except Exception as ex:print('MyCG article failed:',u,ex)
+   print('MyCG discovery:',path,len(out),'qualified so far')
+  except Exception as ex:print('MyCG discovery failed:',path,ex)
+ return out
+
 def authorized(u):
  host=urlsplit(u).hostname or ''
  return (u.startswith('https://content.govdelivery.com/accounts/USDHSCG/bulletins/') or
@@ -168,8 +201,9 @@ def article_body(a):
  except Exception as ex:print('Full text unavailable:',u,ex);return False
 
 def collect():
- print('CEE News Collector V5.3'); now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
+ print('CEE News Collector V6.1'); now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
  pool.append((dict(title="Introducing the Civil Engineering Qualification Insignia",url=INSIGNIA,source="MyCG · LCDR Cory Fagan",date="2025-04-09",category="CE Qualification Insignia",score=100,project=True),{}))
+ pool.extend(mycg_items(now))
  for src in json.loads((ROOT/'sources.json').read_text())+list(discovery()):
   try:
    raw,_,_=fetch(src['url']);f=feedparser.parse(raw)
@@ -198,6 +232,8 @@ def collect():
    cg=bool(re.search(r'coast guard|uscg',a['title']+' '+a.get('summary',''),re.I))
    if a.get('project') and authorized(a['url']):
     pool.append((a,{}));continue
+   if a.get('source')=='MyCG' and authorized(a['url']) and now-timedelta(days=365)<=date<=now:
+    a['score']=25;pool.append((a,{}));continue
    if approved(a['url']) and classify(a['title'],a.get('summary','')) and now-timedelta(days=180 if cg else 90)<=date<=now:
     a['score']=10 if cg else 3 if federal(a['url']) else 1;pool.append((a,{}))
  except Exception as ex:print('Previous collection unavailable:',ex)
@@ -215,9 +251,9 @@ def collect():
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
  items=blend(items,faculty_items(old if 'old' in locals() else {}))
- print('V6.0:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V6.1:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
- (ROOT/'news.json').write_text(json.dumps(dict(version='6.0',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
+ (ROOT/'news.json').write_text(json.dumps(dict(version='6.1',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 
 INSIGNIA='https://www.mycg.uscg.mil/News/Article/4150229/introducing-the-civil-engineering-qualification-insignia/'
 ROSTER=['Brian Maggi','Hudson Jackson','Kassim Tarhini','Sharon Zelmanowitz','Dounia Elkhatib','Angel Fay','Kiera Hollenbeck','Kelli Knight','Bryon Kravchuck']
