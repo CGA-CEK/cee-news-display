@@ -21,65 +21,51 @@ def duplicate(a,b):
  x=set(re.findall(r'[a-z0-9]+',a.lower()))-STOP;y=set(re.findall(r'[a-z0-9]+',b.lower()))-STOP;n=len(x&y)
  return SequenceMatcher(None,a.lower(),b.lower()).ratio()>=.74 or (n>=3 and (n/max(1,len(x|y))>=.45 or n/max(1,min(len(x),len(y)))>=.8))
 def federal(u):return urlsplit(u).scheme=='https' and (urlsplit(u).hostname or '').endswith(('.gov','.mil'))
-class Meta(HTMLParser):
- def __init__(self):super().__init__();self.data={};self.images=[];self.project_images=[]
- def handle_starttag(self,tag,attrs):
-  a=dict(attrs)
-  if tag=='meta':self.data[a.get('property') or a.get('name')]=a.get('content','')
-  if tag=='img':
-   v=a.get('data-src') or a.get('src') or '';self.images.append(v)
-   if re.search(r'construction|pier|waterfront|aerial view|rendering',a.get('alt',''),re.I):self.project_images.append(v)
 def image(a,e):
- # Publisher images remain remote; only explicitly cleared images may be copied.
+ from bs4 import BeautifulSoup
  candidates=[]
- for m in e.get('media_content',[])+e.get('media_thumbnail',[])+e.get('enclosures',[]):
-  if not str(m.get('type','')).startswith(('video/','audio/')):
-   candidates.append(m.get('url') or m.get('href') or '')
- for v in [e.get('summary','')]+[x.get('value','') for x in e.get('content',[])]:
-  p=Meta();p.feed(v);candidates.extend(p.images)
+ def add(v):
+  if isinstance(v,str) and v:candidates.append(v)
+  elif isinstance(v,list):
+   for x in v:add(x)
+  elif isinstance(v,dict):add(v.get('contentUrl') or v.get('url'))
+ def scan(node):
+  for key in ('data-src','data-original','data-lazy-src','src'):add(node.get(key))
+  for key in ('srcset','data-srcset'):
+   for part in reversed((node.get(key) or '').split(',')):
+    if part.strip():add(part.strip().split()[0])
+ base=a.get('body_source',a['url'])
  try:
-  raw,u,_=fetch(a['url']);p=Meta();p.feed(raw.decode('utf8','replace'))
-  candidates.extend([p.data.get(k,'') for k in ('og:image','og:image:secure_url','twitter:image','twitter:image:src')])
-  if a.get('project') and a.get('photo_credit'): candidates=p.project_images
- except Exception as ex:print('Article metadata unavailable:',a['source'],ex)
- print('Image candidates:',a['source'],len([v for v in candidates if v]))
+  raw,base,_=fetch(base);doc=BeautifulSoup(raw,'html.parser')
+  for n in doc.select('meta[property="og:image"],meta[property="og:image:secure_url"],meta[name="twitter:image"],link[rel="image_src"]'):add(n.get('content') or n.get('href'))
+  def walk(obj):
+   if isinstance(obj,dict):
+    if 'article' in str(obj.get('@type','')).lower():add(obj.get('image'))
+    for v in obj.values():walk(v)
+   elif isinstance(obj,list):
+    for v in obj:walk(v)
+  for n in doc.select('script[type="application/ld+json"]'):
+   try:walk(json.loads(n.get_text()))
+   except ValueError:pass
+  for n in doc.select('article img, article source, [itemprop="articleBody"] img, .article-body img, .article-content img, .news-content img, .field--name-body img, .article-image img, .article-image source, .article-photo img, .dnnArticle img, figure img, .captioned-image img, .article-image a[href]'):
+   if n.name=='a':add(n.get('href'))
+   else:scan(n)
+ except Exception as ex:print('Article image discovery failed:',ex)
+ for m in e.get('media_content',[])+e.get('media_thumbnail',[])+e.get('enclosures',[]):
+  if not str(m.get('type','')).startswith(('video/','audio/')):add(m.get('url') or m.get('href'))
+ for v in [e.get('summary','')]+[x.get('value','') for x in e.get('content',[])]:
+  for n in BeautifulSoup(v,'html.parser').select('img,source'):scan(n)
  for v in dict.fromkeys(candidates):
-  if not v:continue
-  if not a.get('photo_credit') and not federal(urljoin(a['url'],v)):
-   print('Image skipped: reuse permission not established');continue
-  u=urljoin(a['url'],v)
-  if urlsplit(u).scheme!='https' or re.search(r'logo|banner|seal|placeholder|default|\.svg|tracking|pixel',u,re.I):
-   print('Image rejected: URL or placeholder',u);continue
+  u=urljoin(base,v)
+  if urlsplit(u).scheme!='https' or re.search(r'logo|banner|seal|placeholder|default|\.svg|tracking|pixel|avatar|icon',u,re.I):continue
+  # Only government-hosted images on government releases; scholarly text license does not automatically cover images.
+  if not authorized(base) or not federal(u):continue
   try:
    raw,final,typ=fetch(u)
-   valid=raw.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')) or (raw[:4]==b'RIFF' and raw[8:12]==b'WEBP')
-   if valid and len(raw)>5000 and urlsplit(final).scheme=='https':
-    print('Image validated:',final);return final
-   print('Image rejected: invalid or small payload',typ,len(raw))
+   if federal(final) and len(raw)>5000 and (raw.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')) or raw[:4]==b'RIFF' and raw[8:12]==b'WEBP'):
+    return final
   except Exception as ex:print('Image unavailable:',u,ex)
  return ''
-
-def representative(a):
- title=a['title'].lower(); category=a.get('category','')
- rules=[(r'icebreaker|cutter|homeport|berthing','Coast Guard cutter pier'),(r'wastewater|water treatment|pfas','wastewater treatment plant'),(r'dredg','dredging vessel'),(r'erosion|shoreline|beach|sea level','coastal erosion shoreline'),(r'bridge','bridge construction'),(r'pile|foundation|geotechnical','pile driving construction'),(r'pier|waterfront|port|wharf','harbor pier construction')]
- query=next((q for pattern,q in rules if re.search(pattern,title)),{'Environmental engineering':'water treatment plant','Coastal and water resources':'coastal engineering breakwater','Geotechnical engineering':'construction foundation','Shore infrastructure':'harbor infrastructure'}.get(category,'civil engineering construction'))
- try:
-  params=dict(action='query',generator='search',gsrsearch=query+' filetype:bitmap',gsrnamespace=6,gsrlimit=15,prop='imageinfo',iiprop='url|extmetadata',iiurlwidth=900,format='json')
-  raw,_,_=fetch('https://commons.wikimedia.org/w/api.php?'+urlencode(params))
-  pages=json.loads(raw).get('query',{}).get('pages',{})
-  for page in sorted(pages.values(),key=lambda p:p.get('index',999)):
-   info=page.get('imageinfo',[{}])[0];meta=info.get('extmetadata',{});lic=meta.get('LicenseShortName',{}).get('value','')
-   if lic not in ('Public domain','CC0','CC0 1.0'):continue
-   if re.search(r'logo|map|diagram|flag|seal|drawing',page.get('title',''),re.I):continue
-   u=info.get('thumburl') or info.get('url','')
-   if urlsplit(u).hostname!='upload.wikimedia.org':continue
-   try:
-    data,final,_=fetch(u)
-    if len(data)>5000 and data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')):
-     return u,'Representative photo · '+clean(meta.get('Artist',{}).get('value','Wikimedia Commons'))[:100]+' · '+lic,info.get('descriptionurl','')
-   except Exception:continue
- except Exception as ex:print('Representative photo search failed:',ex)
- return '', '', ''
 
 SEARCHES=['"Coast Guard" (pier OR waterfront OR bulkhead) construction','"Coast Guard" (Kodiak OR Newport) (construction OR pier OR homeport)','"Coast Guard" (shore infrastructure OR military construction OR recapitalization)','"Coast Guard" (PFAS OR wastewater OR remediation OR dredging)','"Coast Guard" (Arctic Security Cutter OR Polar Security Cutter) (pier OR infrastructure)']
 APPROVED=('content.govdelivery.com','gov','mil','militarytimes.com','navytimes.com','defensenews.com','news.usni.org','seapowermagazine.org','gcaptain.com','navalnews.com','military.com','breakingdefense.com','defenseone.com','stripes.com','maritime-executive.com','marinelink.com','workboat.com','kmxt.org','tutorperini.com','skanska.com','dredgingtoday.com')
@@ -156,7 +142,7 @@ def extract_body(raw, u, summary=''):
   import trafilatura
   add('Trafilatura',trafilatura.extract(raw.decode('utf-8','replace'),url=u,include_comments=False,include_tables=True,favor_recall=True) or '')
  except Exception as ex:print('Trafilatura unavailable:',ex)
- for selector in ['[itemprop="articleBody"]','.field--name-body','.press-release-content','.news-content','.article-body','.article-content','.bulletin-content','#bulletin-content','.govdelivery_content','td.gd_publisher_content','[class*="bulletin-body"]','article','main','[role="main"]']:
+ for selector in ['[itemprop="articleBody"]','.field--name-body','.press-release-content','.news-content','.article-body','.article-content','.bulletin-content','#bulletin-content','.govdelivery_content','td.gd_publisher_content','[class*="bulletin-body"]','article','.article-body-content','.article-text','.article-content-body']:
   for node in soup.select(selector):
    clone=BeautifulSoup(str(node),'html.parser')
    for x in clone.select('script,style,nav,footer,header,aside,form,.social-share,.related-content,.share-buttons'):x.decompose()
@@ -173,7 +159,7 @@ def extract_body(raw, u, summary=''):
   # Strip subscription boilerplate only at a clear paragraph boundary.
   body=re.split(r'(?im)^\s*(?:unsubscribe|manage your subscriptions|subscriber preferences|update your subscriptions|stay connected with the coast guard)\b',body)[0].strip()
   n=len(body.split())
-  if n<minimum or re.search(r'copyright|all rights reserved|reprinted with permission|associated press|reuters|subscribe to continue|read more at|access denied',body,re.I):continue
+  if n<minimum or len(re.findall(r'https?://',body))>n/15 or re.search(r'copyright|all rights reserved|reprinted with permission|associated press|reuters|subscribe to continue|read more at|access denied',body,re.I):continue
   if body.endswith(('…','...')) or (preview and clean(body).startswith(preview) and n<=len(preview.split())+40):continue
   valid.append((method,body))
  if not valid:return None
@@ -182,10 +168,21 @@ def extract_body(raw, u, summary=''):
  method,body=max(explicit or valid,key=lambda v:len(v[1].split()))
  return method,body
 
+def published_abstract(doc):
+ for node in doc.select('[itemprop="abstract"], section.abstract, #abstract, .article-abstract, .abstract, [role="doc-abstract"]'):
+  text=node.get_text(' ',strip=True)
+  text=re.sub(r'^abstract\s*[:–—]?\s*','',text,flags=re.I)
+  if 40<=len(text.split())<=750 and not text.endswith(('…','...')) and not re.search(r'read more|subscribe to|purchase access',text,re.I):return text
+ return ''
+
+def choose_text(body, abstract):
+ if len(body.split())>750 and abstract:return abstract,'abstract'
+ return body,'full_release'
+
 def article_body(a):
  u=a['url']
  if not authorized(u):return False
- if a.get('body_kind')=='full_release' and a.get('extractor_version')=='5.3' and len(a.get('body','').split())>=90:
+ if a.get('body_kind') in ('full_release','abstract') and a.get('extractor_version')=='6.4' and len(a.get('body','').split())>=90:
   print('Retained prior article:',len(a['body'].split()),'words',u);return True
  try:
   raw,final,_=fetch(u)
@@ -194,14 +191,16 @@ def article_body(a):
   if not result:print('Full text rejected: no sufficiently complete candidate',u);return False
   method,body=result
   from bs4 import BeautifulSoup
-  title=BeautifulSoup(raw,'html.parser').select_one('meta[property="og:title"]')
+  doc=BeautifulSoup(raw,'html.parser')
+  body,kind=choose_text(body,published_abstract(doc))
+  title=doc.select_one('meta[property="og:title"]')
   if title and title.get('content'):a['title']=title['content'].strip()
-  a.update(body=body,body_kind='full_release',body_source=final,extractor_version='5.3',word_count=len(body.split()),extraction_method=method)
+  a.update(body=body,body_kind=kind,body_source=final,extractor_version='6.4',word_count=len(body.split()),extraction_method=method)
   print('Article extracted:',a['word_count'],'words via',method, u);return True
  except Exception as ex:print('Full text unavailable:',u,ex);return False
 
 def collect():
- print('CEE News Collector V6.1'); now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
+ print('CEE News Collector V6.4'); now=datetime.now(timezone.utc); pool=[(a,{}) for a in json.loads((ROOT/"projects.json").read_text())]; ok=0
  pool.append((dict(title="Introducing the Civil Engineering Qualification Insignia",url=INSIGNIA,source="MyCG · LCDR Cory Fagan",date="2025-04-09",category="CE Qualification Insignia",score=100,project=True),{}))
  pool.extend(mycg_items(now))
  for src in json.loads((ROOT/'sources.json').read_text())+list(discovery()):
@@ -238,22 +237,19 @@ def collect():
     a['score']=10 if cg else 3 if federal(a['url']) else 1;pool.append((a,{}))
  except Exception as ex:print('Previous collection unavailable:',ex)
  items=[];counts=Counter();images=set()
- for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0].get('extractor_version')=='5.3',p[0]['date']),reverse=True):
+ for a,e in sorted(pool,key=lambda p:(p[0]['score'],p[0].get('extractor_version')=='6.4',p[0]['date']),reverse=True):
   if (not a.get("project") and counts[a['source']]>=4) or any(a['url']==b['url'] or duplicate(a['title'],b['title']) for b in items):continue
   if not article_body(a):continue
-  img=image(a,e) if not a.get('image') or a.get('image_kind')=='representative' else a['image']
+  img=image(a,e)
   a.pop('image_kind',None);a.pop('image_source_url',None)
   a.pop('image',None);a.pop('image_credit',None)
   if img and img not in images:images.add(img);a.update(image=img,image_credit=a.get('photo_credit') or a['source']+' · Article image',image_kind='article')
-  else:
-   fallback,credit,link=representative(a)
-   if fallback:a.update(image=fallback,image_credit=credit,image_kind='representative',image_source_url=link)
   print('Selected:',a['source'],a['title'],'| image:',bool(a.get('image')));items.append(a);counts[a['source']]+=1
   if len(items)>=20:break
  items=blend(items,faculty_items(old if 'old' in locals() else {}))
- print('V6.1:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
+ print('V6.4:',ok,'working feeds;',len(items),'unique articles;',len(images),'images')
  if not items:raise SystemExit('No qualifying articles; deployment stopped to preserve live site')
- (ROOT/'news.json').write_text(json.dumps(dict(version='6.1',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
+ (ROOT/'news.json').write_text(json.dumps(dict(version='6.4',updated=datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),items=items),ensure_ascii=False,indent=2))
 
 INSIGNIA='https://www.mycg.uscg.mil/News/Article/4150229/introducing-the-civil-engineering-qualification-insignia/'
 ROSTER=['Brian Maggi','Hudson Jackson','Kassim Tarhini','Sharon Zelmanowitz','Dounia Elkhatib','Angel Fay','Kiera Hollenbeck','Kelli Knight','Bryon Kravchuck']
@@ -281,8 +277,6 @@ def matches(name,author):
 
 def faculty_items(old):
  roster=faculty_roster(); results={}
- for a in old.get('items',[]):
-  if a.get('body_kind')=='faculty_spotlight' and any(n in a.get('faculty_names',[]) for n in roster):results[a['url']]=a
  # Query by author and require an Academy affiliation on that author, not a coauthor.
  for name in roster:
   try:
@@ -302,18 +296,34 @@ def faculty_items(old):
     if u in results:continue
     names=', '.join(a.get('author',{}).get('display_name','') for a in authors)
     venue=((w.get('primary_location') or {}).get('source') or {}).get('display_name','Published research')
-    body=f'Faculty research spotlight. USCGA authors: {", ".join(verified)}.\n\nAuthors: {names}.\n\nPublication: {venue} ({date}).\n\nOriginal publication: {u}'
-    a=dict(title=title,url=u,date=date,source='USCGA Faculty Research · '+', '.join(verified),category='Faculty Research Spotlight',body=body,body_kind='faculty_spotlight',faculty_names=verified,word_count=len(body.split()))
+    a=None
+    for loc in [w.get('best_oa_location') or {}]+w.get('locations',[]):
+     if loc.get('license') not in ('cc-by','cc0','public-domain'):continue
+     landing=loc.get('landing_page_url') or ''
+     if not landing.startswith('https://'):continue
+     try:
+      raw,final,typ=fetch(landing)
+      if typ not in ('text/html','application/xhtml+xml'):continue
+      from bs4 import BeautifulSoup
+      doc=BeautifulSoup(raw,'html.parser')
+      abstract=published_abstract(doc)
+      # Require explicit full article markup, not generic landing page or abstract.
+      node=doc.select_one('[itemprop="articleBody"], #article-body, .article-body, .article__body, .fulltext, .full-text')
+      if not node:continue
+      for x in node.select('nav,aside,script,style,.abstract,.related-content'):x.decompose()
+      body='\n\n'.join(x.get_text(' ',strip=True) for x in node.select('h2,h3,h4,p,li,table') if not x.find_parent(['p','li','table']))
+      if len(body.split())<90 or not re.search(r'\b(?:conclusions?|discussion|results)\b',body,re.I) or re.search(r'subscribe to continue|purchase access|read the full article',body,re.I):continue
+      body,kind=choose_text(body,abstract)
+      a=dict(title=title,url=u,date=date,source='USCGA Faculty Research · '+names+' · '+loc['license'],category='Faculty Research',body=body,body_kind=kind,faculty_names=verified,word_count=len(body.split()),body_source=final,extractor_version='6.4',license=loc['license'])
+      break
+     except Exception as ex:print('Faculty full text unavailable:',landing,ex)
+    if not a:continue
     results[u]=a
   except Exception as ex:print('Faculty discovery failed:',name,ex)
  # Rotate by UTC day among up to 40 newest verified records.
  ranked=sorted(results.values(),key=lambda a:a['date'],reverse=True)[:40]
  if ranked:
   offset=(datetime.now(timezone.utc).date().toordinal()*5)%len(ranked); ranked=ranked[offset:]+ranked[:offset]
- for a in ranked[:8]:
-  if not a.get('image'):
-   img,credit,link=representative(a)
-   if img:a.update(image=img,image_credit=credit,image_kind='representative',image_source_url=link)
  return ranked[:8]
 
 def blend(news,faculty):
@@ -323,7 +333,7 @@ def blend(news,faculty):
   if i%2==1:
    b=next(f,None)
    if b:out.append(b)
- if not news:out.extend(f)
+ out.extend(f)
  return out
 
 if __name__=='__main__':collect()
