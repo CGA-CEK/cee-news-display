@@ -297,6 +297,23 @@
       "extraction_method": "Trafilatura",
       "discovered": "2026-12-14T15:59:50.429074+00:00",
       "id": "28414baa4ee19d256808"
+    },
+    {
+      "title": "USGS Captures High Flows Following Holiday Rainstorms",
+      "summary": "The U.S. Geological Survey (USGS) measured flood waters and identified high water marks during the heavy rainstorm over the Christmas holiday and weekend that brought up to 6 inches of rain in some parts of New England. Combined with snowmelt in the mountains, flooding was widespread, but highest in southern Connecticut, Rhode Island, and Maine where the rain was heaviest.",
+      "url": "https://www.usgs.gov/centers/new-england-water-science-center/news/usgs-captures-high-flows-following-holiday-rainstorms?utm_source=comms&utm_medium=rss&utm_campaign=news",
+      "source": "USGS",
+      "date": "2026-12-31",
+      "category": "Water resources",
+      "score": 3,
+      "body": "The U.S. Geological Survey (USGS) measured flood waters and identified high water marks during the heavy rainstorm over the Christmas holiday and weekend that brought up to 6 inches of rain in some parts of New England. Combined with snowmelt in the mountains, flooding was widespread, but highest in southern Connecticut, Rhode Island, and Maine where the rain was heaviest.\nBy New England Water Science Center\nDecember 31, 2026\nCrews throughout the region were deployed to USGS streamgages starting on Thursday, December 24 through Monday, December 29 to capture river discharge (volume of water moving over a period of time) and document how high the floodwaters rose based on physical evidence like sediment lines or water stains, known as high water marks.\nUSGS measured the highest streamflows from the storm in Maine, Connecticut, and Rhode Island with the chance of exceeding that measurement within one year being 2% at four streamgages and 10% at 30 streamgages. Flood stage, or the water level at a certain fixed reference point at a streamgage, hit both minor and major levels during the storm, leading to some property damage, closed bridges, and roadway damage.",
+      "body_kind": "full_release",
+      "body_source": "https://www.usgs.gov/centers/new-england-water-science-center/news/usgs-captures-high-flows-following-holiday-rainstorms?utm_source=comms&utm_medium=rss&utm_campaign=news",
+      "extractor_version": "6.4",
+      "word_count": 190,
+      "extraction_method": "Trafilatura",
+      "discovered": "2026-12-31T21:49:48.551600+00:00",
+      "id": "4d5791d03d086583bb92"
     }
   ]
 }
